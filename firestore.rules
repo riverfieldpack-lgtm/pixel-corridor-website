@@ -1,0 +1,231 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'olebilemfetane@gmail.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+    
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    
+    // User validation
+    function isValidUser(data) {
+      return data.size() == 4
+        && data.keys().hasAll(['email', 'role', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() <= 200
+        && data.role is string && data.role in ['admin', 'client']
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+    
+    function isValidUserUpdate(data) {
+      return data.size() == 4
+        && data.keys().hasAll(['email', 'role', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() <= 200
+        && data.role is string && data.role in ['admin', 'client']
+        && data.createdAt == existing().createdAt
+        && data.updatedAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId
+                    && isValidUser(incoming())
+                    && (incoming().role == 'client' || isAdmin());
+                    
+      allow update: if isVerifiedUser() && isValidId(userId) && isAdmin() 
+                    && isValidUserUpdate(incoming());
+    }
+    
+    // ClientProfile validation
+    function isValidClientProfileCreate(data) {
+        return data.keys().hasAll(['userId', 'companyName', 'pipelineStage', 'createdAt', 'updatedAt'])
+            && data.keys().size() >= 5 && data.keys().size() <= 9
+            && data.userId is string && data.userId.size() <= 128
+            && data.companyName is string && data.companyName.size() <= 200
+            && data.pipelineStage is string && data.pipelineStage in ['Lead', 'Proposal', 'Contract', 'Development', 'Delivery', 'Support']
+            && data.createdAt == request.time
+            && data.updatedAt == request.time
+            && (!('companySize' in data) || (data.companySize is string && data.companySize.size() <= 100))
+            && (!('industry' in data) || (data.industry is string && data.industry.size() <= 100))
+            && (!('budget' in data) || (data.budget is string && data.budget.size() <= 100))
+            && (!('projectType' in data) || (data.projectType is string && data.projectType.size() <= 100));
+    }
+    
+    function isValidClientProfileUpdate(data) {
+        return data.keys().hasAll(['userId', 'companyName', 'pipelineStage', 'createdAt', 'updatedAt'])
+            && data.keys().size() >= 5 && data.keys().size() <= 9
+            && data.userId == existing().userId
+            && data.companyName is string && data.companyName.size() <= 200
+            && data.pipelineStage is string && data.pipelineStage in ['Lead', 'Proposal', 'Contract', 'Development', 'Delivery', 'Support']
+            && data.createdAt == existing().createdAt
+            && data.updatedAt == request.time
+            && (!('companySize' in data) || (data.companySize is string && data.companySize.size() <= 100))
+            && (!('industry' in data) || (data.industry is string && data.industry.size() <= 100))
+            && (!('budget' in data) || (data.budget is string && data.budget.size() <= 100))
+            && (!('projectType' in data) || (data.projectType is string && data.projectType.size() <= 100));
+    }
+
+    match /clients/{clientId} {
+      allow get: if isVerifiedUser() && isValidId(clientId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
+      
+      allow create: if isVerifiedUser() && isValidId(clientId)
+                    && isValidClientProfileCreate(incoming())
+                    && incoming().userId == request.auth.uid;
+                    
+      allow update: if isVerifiedUser() && isValidId(clientId)
+                    && isValidClientProfileUpdate(incoming())
+                    && (isAdmin() || (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'companySize', 'industry', 'budget', 'projectType', 'updatedAt'])));
+                    
+      allow delete: if isAdmin() && isValidId(clientId);
+    }
+    
+    // Project validation
+    function isValidProjectCreate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'name', 'status', 'createdAt', 'updatedAt'])
+            && data.keys().size() >= 6 && data.keys().size() <= 7
+            && data.clientId is string && data.clientId.size() <= 128
+            && data.userId is string && data.userId.size() <= 128
+            && data.name is string && data.name.size() <= 200
+            && data.status is string && data.status in ["Planning", "Design", "Development", "Testing", "Deployed"]
+            && data.createdAt == request.time
+            && data.updatedAt == request.time
+            && (!('type' in data) || (data.type is string && data.type.size() <= 100));
+    }
+    function isValidProjectUpdate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'name', 'status', 'createdAt', 'updatedAt'])
+            && data.keys().size() >= 6 && data.keys().size() <= 7
+            && data.clientId == existing().clientId
+            && data.userId == existing().userId
+            && data.name is string && data.name.size() <= 200
+            && data.status is string && data.status in ["Planning", "Design", "Development", "Testing", "Deployed"]
+            && data.createdAt == existing().createdAt
+            && data.updatedAt == request.time
+            && (!('type' in data) || (data.type is string && data.type.size() <= 100));
+    }
+    
+    match /projects/{projectId} {
+      allow get: if isVerifiedUser() && isValidId(projectId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
+      
+      allow create: if isAdmin() && isValidId(projectId) && isValidProjectCreate(incoming());
+      allow update: if isAdmin() && isValidId(projectId) && isValidProjectUpdate(incoming());
+      allow delete: if isAdmin() && isValidId(projectId);
+      
+      // Subcollection for tasks
+      function isValidTaskCreate(data) {
+         return data.keys().hasAll(['userId', 'title', 'status', 'createdAt', 'updatedAt'])
+              && data.keys().size() == 5
+              && data.userId is string && data.userId.size() <= 128
+              && data.title is string && data.title.size() <= 200
+              && data.status is string && data.status in ["To Do", "In Progress", "In Review", "Done"]
+              && data.createdAt == request.time
+              && data.updatedAt == request.time;
+      }
+      function isValidTaskUpdate(data) {
+         return data.keys().hasAll(['userId', 'title', 'status', 'createdAt', 'updatedAt'])
+              && data.keys().size() == 5
+              && data.userId == existing().userId
+              && data.title is string && data.title.size() <= 200
+              && data.status is string && data.status in ["To Do", "In Progress", "In Review", "Done"]
+              && data.createdAt == existing().createdAt
+              && data.updatedAt == request.time;
+      }
+      match /tasks/{taskId} {
+         allow get: if isVerifiedUser() && isValidId(taskId) && isValidId(projectId) && (isAdmin() || existing().userId == request.auth.uid);
+         allow list: if isVerifiedUser() && isValidId(projectId) && (isAdmin() || resource.data.userId == request.auth.uid);
+         
+         allow create: if isAdmin() && isValidId(taskId) && isValidId(projectId) && isValidTaskCreate(incoming());
+         allow update: if isAdmin() && isValidId(taskId) && isValidId(projectId) && isValidTaskUpdate(incoming());
+         allow delete: if isAdmin() && isValidId(taskId) && isValidId(projectId);
+      }
+    }
+    
+    // Invoices validation
+    function isValidInvoiceCreate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'amount', 'status', 'type', 'createdAt', 'updatedAt'])
+            && data.keys().size() == 7
+            && data.clientId is string && data.clientId.size() <= 128
+            && data.userId is string && data.userId.size() <= 128
+            && data.amount is number
+            && data.status is string && data.status in ["Pending", "Paid", "Overdue"]
+            && data.type is string && data.type in ["One-time", "Subscription"]
+            && data.createdAt == request.time
+            && data.updatedAt == request.time;
+    }
+    function isValidInvoiceUpdate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'amount', 'status', 'type', 'createdAt', 'updatedAt'])
+            && data.keys().size() == 7
+            && data.clientId == existing().clientId
+            && data.userId == existing().userId
+            && data.amount == existing().amount
+            && data.type == existing().type
+            && data.status is string && data.status in ["Pending", "Paid", "Overdue"]
+            && data.createdAt == existing().createdAt
+            && data.updatedAt == request.time;
+    }
+    
+    match /invoices/{invoiceId} {
+      allow get: if isVerifiedUser() && isValidId(invoiceId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
+      
+      allow create: if isAdmin() && isValidId(invoiceId) && isValidInvoiceCreate(incoming());
+      allow update: if isVerifiedUser() && isValidId(invoiceId) && isValidInvoiceUpdate(incoming()) && (isAdmin() || (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])));
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+    
+    // Tickets validation
+    function isValidTicketCreate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'subject', 'status', 'createdAt', 'updatedAt'])
+            && data.keys().size() == 6
+            && data.clientId is string && data.clientId.size() <= 128
+            && data.userId is string && data.userId.size() <= 128
+            && data.subject is string && data.subject.size() <= 500
+            && data.status is string && data.status in ["Open", "In Progress", "Resolved"]
+            && data.createdAt == request.time
+            && data.updatedAt == request.time;
+    }
+    function isValidTicketUpdate(data) {
+       return data.keys().hasAll(['clientId', 'userId', 'subject', 'status', 'createdAt', 'updatedAt'])
+            && data.keys().size() == 6
+            && data.clientId == existing().clientId
+            && data.userId == existing().userId
+            && data.subject == existing().subject
+            && data.status is string && data.status in ["Open", "In Progress", "Resolved"]
+            && data.createdAt == existing().createdAt
+            && data.updatedAt == request.time;
+    }
+    
+    match /tickets/{ticketId} {
+      allow get: if isVerifiedUser() && isValidId(ticketId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
+      
+      allow create: if isVerifiedUser() && isValidId(ticketId) && isValidTicketCreate(incoming()) && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isVerifiedUser() && isValidId(ticketId) && isValidTicketUpdate(incoming()) && (isAdmin() || (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])));
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+  }
+}
